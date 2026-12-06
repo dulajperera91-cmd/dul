@@ -68,7 +68,10 @@ main{max-width:560px;margin:0 auto;padding:12px}
 .modes button[aria-pressed="true"]{background:#000;color:#fff}
 #bcBox{display:none;margin-top:10px}
 body.bcm #bcBox{display:block}
-body.bcm .row.was,body.bcm .row.now,body.bcm #pBar{display:none}
+body.bcm .row.was,body.bcm .row.now,body.bcm .row.oh,body.bcm #pBar,body.bcm #pStat{display:none}
+.bcFile{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff;border:2px solid var(--line);padding:8px 10px;margin-bottom:8px;font-size:14px}
+.bcFile span{flex:1 1 200px}
+.bcPick .szb small{font-weight:400}
 .bcEmpty{background:#fff;border:2px dashed var(--line);padding:22px 12px;text-align:center;color:var(--muted);line-height:1.5}
 .bcPick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;margin:4px 0 8px}
 .bcPick span{font-weight:700;margin-right:4px}
@@ -236,7 +239,7 @@ async function sync(force){
 
 /* ---------- lookup ---------- */
 function showMsg(t,cls){$('msg').textContent=t||'';$('msg').className=cls||'';}
-function clearBoard(){CUR=null;BCUR=null;if(typeof renderBc==='function')renderBc();if($('pBtn'))$('pBtn').disabled=true;$('was').innerHTML='—';$('now').innerHTML='—';$('tag').innerHTML='';$('oh').textContent='—';$('coh').textContent='';$('prod').innerHTML='';
+function clearBoard(){CUR=null;try{BCUR=null;}catch(e){}if(typeof renderBc==='function')renderBc();if($('pBtn'))$('pBtn').disabled=true;$('was').innerHTML='—';$('now').innerHTML='—';$('tag').innerHTML='';$('oh').textContent='—';$('coh').textContent='';$('prod').innerHTML='';
   document.querySelector('.was').classList.add('empty');document.querySelector('.now').classList.add('empty');}
 function findIds(q){
   const k=norm(q);if(!k)return null;
@@ -247,6 +250,7 @@ function findIds(q){
   return null;
 }
 function lookup(q,silent){
+  if(MODE==='bc'&&BL){bcLookup(q);return;}
   q=String(q||'').trim();$('res').innerHTML='';
   if(!q)return;
   if(!L){showMsg(META===null?'No price list yet. Tap ⚙ to upload one.':'Price list is still loading…','bad');return;}
@@ -299,8 +303,7 @@ function show(ids){
   const bcs=rows.filter(r=>r[0]!=='');
   $('prod').innerHTML=(inf[0]?`<b>${esc(inf[0])}</b><br>`:'')+`<span class="code">${esc(inf[1]?inf[1]+' · ':'')}Search name ${esc(a[1])}${rows.length===1&&a[0]!==''?' · Barcode '+esc(a[0]):''}</span>`+
     (bcs.length>1?`<details class="vars"><summary>${bcs.length} barcodes (sizes / colours) – tap to see OH of each</summary>${bcs.map(r=>`<span>${esc(r[0])} · OH ${fmt(num(r[2])||0)}</span>`).join('')}</details>`:'');
-  BCUR=bcItem(ids,$('q').value);
-  if(MODE==='bc'){showMsg('');renderBc();if(bcfg().auto)bcPrint();}
+  if(MODE==='bc'){BCUR=bcItem(ids,$('q').value);showMsg('');renderBc();if(bcfg().auto)bcPrint();}
   else if(was==null&&now==null)showMsg('This item has no price in the price list.','bad');else showMsg('');
   CUR=(was==null&&now==null)?null:{code:String(a[1]||a[0]),name:String(inf[0]||''),was:W.length?W[W.length-1]:null,now:N.length?N[0]:null};
   $('pBtn').disabled=!CUR;
@@ -321,7 +324,7 @@ function price2(n){return n==null?'':(Math.round(n*100)/100).toLocaleString('en-
 function drawLabel(it,c,design){
   // c.w = label width across the printer, c.h = label length (mm). Portrait = the finished label is taller than wide.
   // The picture is turned 90° only when the label roll and the chosen look don't match.
-  const W=Math.round(c.w*DPMM),H=Math.round(c.h*DPMM),wantTall=c.orient==='port',rollTall=H>W;
+  const D0=c.dpmm||DPMM,W=Math.round(c.w*D0),H=Math.round(c.h*D0),wantTall=c.orient==='port',rollTall=H>W;
   const rot=W!==H&&wantTall!==rollTall;
   const view=(design||designLabel)(it,c,rot?H:W,rot?W:H);
   let cv=view;
@@ -556,7 +559,9 @@ function scanMode(){SCAN=true;const q=$('q');q.readOnly=false;$('kb').setAttribu
 function typeMode(){SCAN=false;const q=$('q');q.readOnly=false;clearTimeout(tmr);q.value='';q.classList.remove('bad');q.setAttribute('inputmode','text');$('kb').setAttribute('aria-pressed','true');
   q.blur();focusQ();}
 function selQ(){scanMode();}   // after every search: keyboard closes, next scan replaces the old one
-function autoLook(){clearTimeout(tmr);const v=$('q').value.trim();if(!L||!v)return;
+function autoLook(){clearTimeout(tmr);const v=$('q').value.trim();if(!v)return;
+  if(MODE==='bc'&&BL){if(/^\d{6,}$/.test(v))tmr=setTimeout(()=>{if(BL.byBc.has(norm(v))&&$('q').value.trim()===v)lookup(v);},350);return;}
+  if(!L)return;
   // scanners that do not send Enter: look up by themselves when a full code has arrived and the scanner pauses
   if(/^\d{6,}$/.test(v))tmr=setTimeout(()=>{if(L.byBc.has(norm(v))&&$('q').value.trim()===v)lookup(v);},350);
   else if(SCAN)tmr=setTimeout(()=>{if($('q').value.trim()===v&&findIds(v))lookup(v);},600);}
@@ -578,7 +583,7 @@ addEventListener('focus',()=>setTimeout(scanFocus,100));addEventListener('pagesh
 setInterval(scanFocus,2000);
 setInterval(()=>{if(!document.hidden)sync();},3*60*1000);
 
-/* ---------- barcode label window (own settings: pc.bclabel – never touches the price-label settings) ---------- */
+/* ---------- barcode label window (own settings pc.bclabel, own item file 'bclist' – never touches the price-label settings or price list) ---------- */
 const C128=['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132',
 '221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313',
 '231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111',
@@ -586,7 +591,6 @@ const C128=['212222','222122','222221','121223','121322','131222','122213','1223
 '111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141',
 '114131','311141','411131','211412','211214','211232','2331112'];
 function c128vals(s){
-  // Code 128: digits in pairs (set C) where it saves space, everything else in set B
   const v=[];let set=null,i=0;const isD=k=>k<s.length&&s.charCodeAt(k)>=48&&s.charCodeAt(k)<=57;
   const digRun=k=>{let n=0;while(isD(k+n))n++;return n;};
   while(i<s.length){const run=digRun(i);
@@ -602,131 +606,223 @@ function c128vals(s){
 const EAN_L=['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'];
 const EAN_P=['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
 function eanOk(s){if(!/^\d{13}$/.test(s))return false;let t=0;for(let i=0;i<12;i++)t+=(+s[i])*(i%2?3:1);return (10-t%10)%10===+s[12];}
-function eanWidths(s){ // widths string, starting with a bar
-  let w='111';const p=EAN_P[+s[0]];
+function eanWidths(s){let w='111';const p=EAN_P[+s[0]];
   for(let i=1;i<7;i++){const L=EAN_L[+s[i]];w+=p[i-1]==='L'?L:L.split('').reverse().join('');}
   w+='11111';for(let i=7;i<13;i++)w+=EAN_L[+s[i]];w+='111';return w;}
 function bcWidths(code){
   code=String(code||'').trim();
-  if(/^\d{12}$/.test(code)&&eanOk('0'+code))code='0'+code; // UPC-A
+  if(/^\d{12}$/.test(code)&&eanOk('0'+code))code='0'+code;
   if(eanOk(code))return {type:'EAN-13',w:eanWidths(code),text:code};
   return {type:'Code 128',w:c128vals(code),text:code};}
 
-const BDEF={w:50,h:30,gap:2,density:10,flip:false,dx:0,dy:0,orient:'land',name:true,code:true,price:false,cur:'QR',txt:100,bar:100,auto:false};
-const BSIZES=[[50,30],[40,30],[50,25],[60,40],[40,20],[30,20],[79,40],[70,40]];
-function bcfg(){let c={};try{c=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e){}return Object.assign({},BDEF,c);}
-function bsave(c){ls('pc.bclabel',JSON.stringify(c));}
+const BDEF={w:50,h:30,gap:2,density:10,flip:false,dx:0,dy:0,orient:'land',name:true,code:true,size:true,price:false,cur:'QR',txt:100,bar:100,auto:false,
+  printer:'zebra',ip:'',dpi:203,path:'/pstprnt'};
+const BSIZES=[[50,30],[50,25],[60,40],[40,30],[40,20],[100,50],[79,40]];
+function bcfg(){let c={};try{c=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e){}const o=Object.assign({},BDEF,c);o.dpmm=o.printer==='zebra'&&+o.dpi===300?12:8;return o;}
+function bsave(c){const o=Object.assign({},c);delete o.dpmm;ls('pc.bclabel',JSON.stringify(o));}
 function designBarcode(it,c,W,H){
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;
   const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);g.fillStyle='#000';g.textBaseline='middle';
-  const SANS='"Arial Narrow",Arial,Roboto,sans-serif',t=(+c.txt||100)/100,pad=Math.round(1.5*DPMM);
+  const D=c.dpmm||DPMM,SANS='"Arial Narrow",Arial,Roboto,sans-serif',t=(+c.txt||100)/100,pad=Math.round(1.5*D);
   const fit=(s,px,maxW,bold)=>{let f=px;g.font=(bold?'bold ':'')+f+'px '+SANS;while(f>8&&g.measureText(s).width>maxW){f--;g.font=(bold?'bold ':'')+f+'px '+SANS;}return f;};
   const base=Math.min(H,W*0.75);
   let top=pad,bottom=H-pad;
-  // product name: one or two lines at the top
-  if(c.name&&it.name){let f=Math.round(base*0.13*t);g.font='bold '+f+'px '+SANS;g.textAlign='center';
+  if(c.name&&it.name){let f=Math.round(base*0.12*t);g.font='bold '+f+'px '+SANS;g.textAlign='center';
     const words=String(it.name).split(/\s+/),lines=[];let ln='';
     for(const w of words){const tr=ln?ln+' '+w:w;if(g.measureText(tr).width<=W-2*pad||!ln)ln=tr;else{lines.push(ln);ln=w;}}if(ln)lines.push(ln);
     const two=lines.slice(0,2);if(lines.length>2)two[1]=lines.slice(1).join(' ');
-    two.forEach((s,i)=>{const ff=fit(s,f,W-2*pad,true);g.fillText(s,W/2,top+f*0.55);top+=Math.round(f*1.08);});top+=Math.round(base*0.02);}
-  // bottom line: item code (left) and price (right)
-  const showCode=c.code&&it.code,showPrice=c.price&&it.now!=null;
-  if(showCode||showPrice){const f=Math.round(base*0.13*t),y=bottom-f*0.5;
-    if(showCode&&showPrice){g.textAlign='left';fit(it.code,f,W*0.5-pad,true);g.fillText(it.code,pad,y);
-      const p=(c.cur?c.cur+' ':'')+price2(it.now);g.textAlign='right';fit(p,f,W*0.5-pad,true);g.fillText(p,W-pad,y);}
-    else{const s=showCode?it.code:(c.cur?c.cur+' ':'')+price2(it.now);g.textAlign='center';fit(s,f,W-2*pad,true);g.fillText(s,W/2,y);}
+    two.forEach(s=>{fit(s,f,W-2*pad,true);g.fillText(s,W/2,top+f*0.55);top+=Math.round(f*1.08);});top+=Math.round(base*0.02);}
+  // bottom line: art number · size · price
+  const parts=[];
+  if(c.code&&it.code)parts.push(it.code);
+  if(c.size&&it.size)parts.push('Size '+it.size);
+  if(c.price&&it.now!=null)parts.push((c.cur?c.cur+' ':'')+price2(it.now));
+  if(parts.length){const f=Math.round(base*0.12*t),y=bottom-f*0.5,cw=(W-2*pad)/parts.length;
+    parts.forEach((s,i)=>{g.textAlign=parts.length===1?'center':i===0?'left':i===parts.length-1?'right':'center';
+      fit(s,f,cw-4,true);const x=parts.length===1?W/2:i===0?pad:i===parts.length-1?W-pad:pad+cw*(i+0.5);g.fillText(s,x,y);});
     bottom-=Math.round(f*1.1);}
-  // barcode digits under the bars
   const B=bcWidths(it.bc);const fd=Math.round(base*0.10*t);g.textAlign='center';fit(B.text,fd,W-2*pad,false);g.fillText(B.text,W/2,bottom-fd*0.5);bottom-=Math.round(fd*1.05);
-  // bars: whole printer dots per module so the scanner reads it well
   const mods=B.w.split('').reduce((s,x)=>s+(+x),0),quiet=B.type==='EAN-13'?11:10;
-  const m=Math.max(1,Math.min(4,Math.floor((W-2)/(mods+2*quiet))));
+  const m=Math.max(1,Math.min(Math.round(D/2),Math.floor((W-2)/(mods+2*quiet))));
   const bw=mods*m,x0=Math.round((W-bw)/2);
-  const avail=bottom-top-Math.round(base*0.02),bh=Math.max(10,Math.round(Math.min(avail,avail*(+c.bar||100)/100)));
+  const avail=bottom-top-Math.round(base*0.02),bh=Math.max(10,Math.round(avail*(+c.bar||100)/100));
   const y0=top+Math.round((avail-bh)/2);
   let x=x0;B.w.split('').forEach((d,i)=>{const n=(+d)*m;if(i%2===0)g.fillRect(x,y0,n,bh);x+=n;});
-  cv.mod=m;cv.fits=(mods+2*quiet)*m<=W;
+  cv.mod=m/(D/8);cv.fits=(mods+2*quiet)*m<=W;
   const im=g.getImageData(0,0,W,H),dd=im.data;for(let i=0;i<dd.length;i+=4){const v=(dd[i]*299+dd[i+1]*587+dd[i+2]*114)/1000<160?0:255;dd[i]=dd[i+1]=dd[i+2]=v;dd[i+3]=255;}g.putImageData(im,0,0);
   return cv;
 }
-let BCUR=null,BCOP=1,MODE='price';
+/* Zebra (ZPL) over the shop network: the label goes as one picture (^GF), sent to the printer's built-in web page /pstprnt */
+function zplBytes(cv,c,copies){
+  const W=cv.width,H=cv.height,bpr=Math.ceil(W/8),d=cv.getContext('2d').getImageData(0,0,W,H).data,hex=[];
+  const HX='0123456789ABCDEF';
+  for(let y=0;y<H;y++){let row='';for(let b=0;b<bpr;b++){let v=0;for(let k=0;k<8;k++){const x=b*8+k;if(x<W&&d[(y*W+x)*4]<128)v|=0x80>>k;}row+=HX[v>>4]+HX[v&15];}hex.push(row);}
+  const dx=Math.round((+c.dx||0)*c.dpmm),dy=Math.round((+c.dy||0)*c.dpmm);
+  return `^XA^PW${W}^LL${H}^LH${Math.max(0,dx)},${Math.max(0,dy)}${c.flip?'^POI':'^PON'}^MD${Math.round(((+c.density||10)-10)*3/5)}^FO0,0^GFA,${bpr*H},${bpr*H},${bpr},${hex.join('')}^FS^PQ${Math.max(1,copies|0)}^XZ`;
+}
+function zebraUrl(c){let ip=String(c.ip||'').trim().replace(/^https?:\/\//i,'').replace(/\/.*$/,'');return ip?'http://'+ip+(c.path||'/pstprnt'):'';}
+async function zebraSend(zpl,c){
+  const url=zebraUrl(c);if(!url)throw new Error('Type the Zebra printer’s IP address first: barcode ⚙ → Zebra IP address.');
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),12000);
+  try{await fetch(url,{method:'POST',mode:'no-cors',body:zpl,headers:{'Content-Type':'text/plain'},signal:ctl.signal,targetAddressSpace:'local'});}
+  catch(e){throw new Error(e&&e.name==='AbortError'?'The Zebra printer did not answer at '+c.ip+'. Check the IP address and that this PDT is on the shop Wi-Fi.':
+    'Could not reach the Zebra printer at '+c.ip+'. If Chrome asked to “look for and connect to devices on your local network”, tap Allow. If it did not ask: Chrome ⋮ → Settings → Site settings → Local network access → allow this app, and update Chrome.');}
+  finally{clearTimeout(tm);}
+}
+
+/* ---------- barcode item file (Barcode, Product name, Search name, Size, OH) – kept on this PDT ---------- */
+let BL=null;   // {name,date,ohLabel,rows:[[bc,sn,name,size,oh]], byBc, bySn}
+function bcIndex(d){const byBc=new Map(),bySn=new Map();d.rows.forEach((r,i)=>{if(r[0])byBc.set(norm(r[0]),i);const k=norm(r[1]);if(k){if(!bySn.has(k))bySn.set(k,[]);bySn.get(k).push(i);}});return Object.assign(d,{byBc,bySn});}
+function buildBcList(sheets,fileName){
+  const T2={bc:h=>/barcode|bar code|ean|upc/.test(h),sn:h=>/search ?name|art(icle)? ?(no|number|#|code)?\b|^art$|style/.test(h),name:h=>/product name|description|item name|^desc/.test(h),size:h=>/^size|size$|\bsize\b/.test(h),oh:h=>/\boh\b|on ?hand|stock|qty|quantity/.test(h)};
+  let best=null;sheets.forEach((s,i)=>{const a=headerOf(s.rows,[T2.bc]);if(!a)return;const sc=(a.h.some(T2.size)?40:0)+(a.h.some(T2.sn)?20:0)+(a.h.some(T2.name)?10:0)+(a.h.some(T2.oh)?10:0)-i;if(!best||sc>best.sc)best={s,...a,sc};});
+  if(!best)throw new Error('Could not find a BARCODE column. The sheet needs headings like Barcode, Product name, Search name, Size and OH.');
+  const h=best.h,ci={bc:idx(h,T2.bc),sn:idx(h,T2.sn,T2.bc),name:idx(h,T2.name),size:idx(h,T2.size),oh:idx(h,T2.oh,x=>/company|total/.test(x))};
+  const txt=v=>v==null?'':typeof v==='number'?String(v):String(v).trim();
+  const rows=[],seen=new Set();
+  for(let r=best.at+1;r<best.s.rows.length;r++){const row=best.s.rows[r];if(!row)continue;const bc=txt(row[ci.bc]);if(!bc)continue;const k=norm(bc);if(seen.has(k))continue;seen.add(k);
+    rows.push([bc,ci.sn>=0?txt(row[ci.sn]):'',ci.name>=0?txt(row[ci.name]):'',ci.size>=0?txt(row[ci.size]):'',ci.oh>=0?num(row[ci.oh]):null]);}
+  if(!rows.length)throw new Error('No barcodes found under the headings.');
+  return {name:fileName,date:new Date().toISOString(),sheet:best.s.name,ohLabel:ci.oh>=0?String(best.s.rows[best.at][ci.oh]).trim():'OH',cols:{sn:ci.sn>=0,name:ci.name>=0,size:ci.size>=0,oh:ci.oh>=0},rows};
+}
+const SZORD=['XXXS','XXS','XS','S','M','L','XL','XXL','2XL','XXXL','3XL','4XL','5XL'];
+function sizeKey(s){s=String(s||'').toUpperCase().trim();const n=parseFloat(s.replace(/^[A-Z ]*?(?=\d)/,''));const o=SZORD.indexOf(s.replace(/\s/g,''));
+  return o>=0?[1,o,s]:isFinite(n)?[0,n,s]:[2,0,s];}
+function sizeSort(a,b){const x=sizeKey(a),y=sizeKey(b);return x[0]-y[0]||x[1]-y[1]||String(x[2]).localeCompare(String(y[2]),undefined,{numeric:true});}
+
+let BCUR=null,BCOP=1,MODE='price',BPICK=null;
 try{MODE=localStorage.getItem('pc.mode')==='bc'?'bc':'price';}catch(e){}
-function bcItem(ids,q){
+function priceNow(sn){if(!L)return null;const ids=L.bySn&&L.bySn.get(norm(sn));if(!ids)return null;const N=ids.map(i=>L.data.items[i][5]).filter(x=>x!=null).sort((a,b)=>a-b);return N.length?N[0]:null;}
+function bcFromRow(i){const r=BL.rows[i];return {code:r[1],name:r[2],size:r[3],oh:r[4],bc:r[0],now:priceNow(r[1]),bcs:[r[0]]};}
+function bcItem(ids,q){ // from the price list (when no barcode file is attached)
   const it=L.data.items,rows=ids.map(i=>it[i]),a=rows[0],inf=(L.data.info||{})[norm(a[1])]||[];
   const N=rows.map(r=>r[5]).filter(x=>x!=null).sort((x,y)=>x-y);
   const bcs=[...new Set(rows.map(r=>String(r[0]||'')).filter(Boolean))];
   const k=norm(q||'');let pick=bcs.find(b=>norm(b)===k)||bcs[0]||String(a[1]||'');
-  return {code:String(a[1]||a[0]),name:String(inf[0]||''),now:N.length?N[0]:null,bcs,bc:pick};
+  return {code:String(a[1]||a[0]),name:String(inf[0]||''),size:'',now:N.length?N[0]:null,bcs,bc:pick,oh:null};
+}
+function bcLookup(q){
+  q=String(q||'').trim();$('res').innerHTML='';if(!q)return;
+  const k=norm(q);
+  if(BL.byBc.has(k)){BPICK=null;BCUR=bcFromRow(BL.byBc.get(k));bcShow(true);return;}   // scanned barcode: straight to the label, no size choice
+  let ids=BL.bySn.get(k)||BL.bySn.get(loose(q));
+  if(!ids){const l=loose(q),words=k.split(/\s+/).filter(Boolean),arts=new Map();
+    BL.rows.forEach((r,i)=>{const sn=norm(r[1]);const hay=sn+' '+String(r[2]).toUpperCase();if(sn&&(loose(sn).includes(l)||words.every(w=>hay.includes(w)))){if(!arts.has(sn))arts.set(sn,[]);arts.get(sn).push(i);}});
+    if(arts.size===1)ids=[...arts.values()][0];
+    else if(arts.size){BCUR=null;BPICK=null;renderBc();const list=[...arts.entries()].slice(0,40);
+      showMsg(list.length+(arts.size>40?'+':'')+' art numbers match – tap one:','');
+      $('res').innerHTML='<div class="list"><h4>Matching art numbers</h4>'+list.map(([sn,is],n)=>`<button class="li" data-art="${n}"><div class="t"><div><b>${esc(BL.rows[is[0]][1])}</b> ${esc(BL.rows[is[0]][2])}</div><div class="c">${is.length} size${is.length>1?'s':''}</div></div></button>`).join('')+'</div>';
+      $('res').querySelectorAll('[data-art]').forEach(b=>b.onclick=()=>{$('res').innerHTML='';bcArt(list[+b.dataset.art][1]);selQ();});
+      selQ();return;}}
+  if(!ids){BCUR=null;BPICK=null;renderBc();showMsg('Not found in the barcode file: '+q,'bad');$('q').classList.add('bad');try{navigator.vibrate&&navigator.vibrate(250);}catch(e){}selQ();return;}
+  bcArt(ids);selQ();
+}
+function bcArt(ids){ // art number typed: choose the size, its barcode comes automatically
+  ids=ids.slice().sort((a,b)=>sizeSort(BL.rows[a][3],BL.rows[b][3]));
+  if(ids.length===1){BPICK=null;BCUR=bcFromRow(ids[0]);bcShow(true);return;}
+  BPICK=ids;BCUR=null;const r=BL.rows[ids[0]];
+  $('prod').innerHTML=`<b>${esc(r[2])}</b><br><span class="code">Art number ${esc(r[1])} · choose the size</span>`;showMsg('');renderBc();
+}
+function bcShow(auto){
+  const it=BCUR;$('q').classList.remove('bad');
+  $('prod').innerHTML=(it.name?`<b>${esc(it.name)}</b><br>`:'')+`<span class="code">Art number ${esc(it.code)}${it.size?' · Size '+esc(it.size):''} · Barcode ${esc(it.bc)}${it.oh!=null?' · '+esc(BL&&BL.ohLabel||'OH')+' '+fmt(it.oh):''}</span>`;
+  showMsg('');renderBc();if(auto&&bcfg().auto)bcPrint();selQ();
 }
 function setMode(m){MODE=m;try{localStorage.setItem('pc.mode',m);}catch(e){}
   document.body.classList.toggle('bcm',m==='bc');
   document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m?'true':'false'));
-  showMsg('');renderBc();selQ();}
+  showMsg('');$('res').innerHTML='';$('prod').innerHTML='';BCUR=null;BPICK=null;CUR=null;if($('pBtn'))$('pBtn').disabled=true;
+  if(m==='price'){$('was').innerHTML='—';$('now').innerHTML='—';$('tag').innerHTML='';$('oh').textContent='—';$('coh').textContent='';document.querySelector('.was').classList.add('empty');document.querySelector('.now').classList.add('empty');}
+  $('q').value='';renderBc();selQ();}
+function bcFileLine(){return BL?`📎 <b>${esc(BL.name)}</b> · ${BL.rows.length} barcodes · ${new Date(BL.date).toLocaleDateString()}`:'No barcode file yet – attach the Excel with Barcode, Product name, Search name, Size and OH.';}
 function renderBc(){
   const box=$('bcBox');if(!box)return;
-  if(!BCUR){box.innerHTML='<div class="bcEmpty">Scan an item barcode or type a search name.<br>Its barcode label shows here.</div>';return;}
-  const c=bcfg(),cv=drawLabel(BCUR,c,designBarcode);
-  box.innerHTML=`<div class="lprev"><img alt="Barcode label" src="${(cv.view||cv).toDataURL('image/png')}"><small>${cm(c.w)} × ${cm(c.h)} cm · ${bcWidths(BCUR.bc).type}${(cv.view||cv).fits===false?' · <b style="color:#c00">too long for this label – use a wider label</b>':(cv.view||cv).mod===1?' · <b style="color:#c00">barcode is very thin – a wider label scans better</b>':''}</small></div>
-   ${BCUR.bcs.length>1?`<div class="bcPick"><span>Barcode</span>${BCUR.bcs.map(b=>`<button class="szb${b===BCUR.bc?' on':''}" data-bc="${esc(b)}">${esc(b)}</button>`).join('')}</div>`:''}
-   <div class="copies"><span>Copies</span><button class="cbtn" id="bMinus">−</button><b id="bN">${BCOP}</b><button class="cbtn" id="bPlus">+</button></div>
-   <div class="pbar"><button class="pbtn" id="bPrint">🖨 Print barcode</button><button class="pset" id="bSetB" title="Barcode label settings">⚙</button></div>`;
+  const head=`<div class="bcFile"><span>${bcFileLine()}</span><button class="szb" id="bcAttach">${BL?'Replace':'📎 Attach file'}</button>${BL?'<button class="szb" id="bcDel">Delete</button>':''}<input type="file" id="bcFileIn" accept=".xlsx,.xlsb,.csv" hidden></div>`;
+  let body='';
+  if(BPICK){body=`<div class="bcPick"><span>Size</span>${BPICK.map(i=>{const r=BL.rows[i];return `<button class="szb" data-row="${i}">${esc(r[3]||'—')}${r[4]!=null?`<small> · OH ${fmt(r[4])}</small>`:''}</button>`;}).join('')}</div><div class="bcEmpty">Tap a size – its barcode is filled in automatically.</div>`;}
+  else if(!BCUR){body='<div class="bcEmpty">Scan a barcode, or type the art number (search name) and pick the size.</div>';}
+  else{const c=bcfg(),cv=drawLabel(BCUR,c,designBarcode),v=cv.view||cv;
+    body=`<div class="lprev"><img alt="Barcode label" src="${v.toDataURL('image/png')}"><small>${cm(c.w)} × ${cm(c.h)} cm · ${bcWidths(BCUR.bc).type} · ${c.printer==='zebra'?'Zebra '+esc(c.ip||'(no IP yet)'):'Bluetooth printer'}${v.fits===false?' · <b style="color:#c00">too long for this label – use a wider label</b>':v.mod<2?' · <b style="color:#c00">barcode is thin – a wider label scans better</b>':''}</small></div>
+     ${BCUR.bcs&&BCUR.bcs.length>1?`<div class="bcPick"><span>Barcode</span>${BCUR.bcs.map(b=>`<button class="szb${b===BCUR.bc?' on':''}" data-bc="${esc(b)}">${esc(b)}</button>`).join('')}</div>`:''}
+     <div class="copies"><span>Copies</span><button class="cbtn" id="bMinus">−</button><b id="bN">${BCOP}</b><button class="cbtn" id="bPlus">+</button></div>`;}
+  box.innerHTML=head+body+`<div class="pbar"><button class="pbtn" id="bPrint"${BCUR?'':' disabled'}>🖨 Print barcode</button><button class="pset" id="bSetB" title="Barcode label & Zebra printer settings">⚙</button></div>`;
+  $('bcAttach').onclick=()=>$('bcFileIn').click();
+  $('bcFileIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;showMsg('Reading '+f.name+'…','');
+    try{const d=buildBcList(await readWorkbook(f),f.name);await cacheSet('bclist',d);BL=bcIndex(d);BCUR=null;BPICK=null;renderBc();
+      const miss=['sn','name','size','oh'].filter(k=>!d.cols[k]).map(k=>({sn:'Search name',name:'Product name',size:'Size',oh:'OH'}[k]));
+      showMsg('Barcode file ready: '+d.rows.length+' barcodes'+(miss.length?' (no column found for: '+miss.join(', ')+')':'')+'.',miss.length?'bad':'ok');}
+    catch(err){showMsg(err.message||String(err),'bad');}selQ();};
+  if($('bcDel'))$('bcDel').onclick=async()=>{if(!confirm('Delete the barcode file from this PDT?'))return;await cacheDel('bclist');BL=null;BCUR=null;BPICK=null;renderBc();showMsg('Barcode file deleted.','ok');selQ();};
+  box.querySelectorAll('[data-row]').forEach(b=>b.onclick=()=>{BCUR=bcFromRow(+b.dataset.row);BPICK=null;bcShow(true);});
   box.querySelectorAll('[data-bc]').forEach(b=>b.onclick=()=>{BCUR.bc=b.dataset.bc;renderBc();selQ();});
-  $('bMinus').onclick=()=>{BCOP=Math.max(1,BCOP-1);$('bN').textContent=BCOP;selQ();};
-  $('bPlus').onclick=()=>{BCOP=Math.min(99,BCOP+1);$('bN').textContent=BCOP;selQ();};
+  if($('bMinus')){$('bMinus').onclick=()=>{BCOP=Math.max(1,BCOP-1);$('bN').textContent=BCOP;selQ();};$('bPlus').onclick=()=>{BCOP=Math.min(99,BCOP+1);$('bN').textContent=BCOP;selQ();};}
   $('bPrint').onclick=()=>bcPrint();$('bSetB').onclick=()=>bcSettings();
 }
 async function bcPrint(){
   if(!BCUR)return;const c=bcfg(),btn=$('bPrint');if(btn)btn.disabled=true;
-  if(!btOk()){const r=await shareImage(drawLabel(BCUR,c,designBarcode),'Barcode '+BCUR.code);showMsg(r==='cancel'?'':'Picture ready – print it with DLabel ('+cm(c.w)+' × '+cm(c.h)+' cm).','ok');if(btn)btn.disabled=false;return;}
-  try{showMsg('Connecting to the printer…','');await btConnect(false);
-    await btSend(tsplBytes(drawLabel(BCUR,c,designBarcode),c,BCOP),p=>showMsg('Printing… '+Math.round(p*100)+'%',''));
-    showMsg(BCOP>1?BCOP+' barcode labels printed ✓':'Barcode label printed ✓','ok');}
+  const cv=drawLabel(BCUR,c,designBarcode);
+  try{
+    if(c.printer==='zebra'){showMsg('Sending to the Zebra printer…','');await zebraSend(zplBytes(cv,c,BCOP),c);showMsg((BCOP>1?BCOP+' barcode labels':'Barcode label')+' sent to the Zebra ✓','ok');}
+    else if(!btOk()){const r=await shareImage(cv,'Barcode '+BCUR.code);showMsg(r==='cancel'?'':'Picture ready – print it with DLabel ('+cm(c.w)+' × '+cm(c.h)+' cm).','ok');}
+    else{showMsg('Connecting to the printer…','');await btConnect(false);
+      await btSend(tsplBytes(cv,c,BCOP),p=>showMsg('Printing… '+Math.round(p*100)+'%',''));
+      showMsg(BCOP>1?BCOP+' barcode labels printed ✓':'Barcode label printed ✓','ok');}}
   catch(e){showMsg(e&&e.name==='NotFoundError'?'No printer chosen. Tap Print again and pick your printer.':(e&&e.message)||String(e),'bad');}
   finally{if(btn)btn.disabled=false;selQ();}
 }
 function bcSettings(){
-  const c=bcfg(),nm=ls('pc.btname');
+  const c=bcfg();
   openSheet(`<h3>Barcode label settings</h3>
-  <p class="note">These settings are only for barcode labels. Your price-label settings are not changed.</p>
+  <p class="note">Only for barcode labels. The price-label settings and printer are not changed.</p>
+  <p><b>Barcode printer</b></p>
+  <div class="orient"><button class="orb${c.printer==='zebra'?' on':''}" data-pr="zebra">Zebra (IP address)<small>e.g. ZT410 on the shop network</small></button><button class="orb${c.printer!=='zebra'?' on':''}" data-pr="bt">Bluetooth<small>the HOIN label printer</small></button></div>
+  <div id="zBox" class="grid2"${c.printer==='zebra'?'':' hidden'}><label>Zebra IP address<input type="text" id="bIP" inputmode="decimal" placeholder="e.g. 192.168.1.50" value="${esc(c.ip)}"></label>
+   <label>Printer resolution<select id="bDpi" style="display:block;width:100%;font-size:17px;padding:8px;border:2px solid #888;border-radius:6px;margin-top:3px"><option value="203"${+c.dpi!==300?' selected':''}>203 dpi</option><option value="300"${+c.dpi===300?' selected':''}>300 dpi</option></select></label></div>
   <p><b>Print direction</b></p>
   <div class="orient"><button class="orb${c.orient!=='port'?' on':''}" data-or="land"><i class="ol"></i>Landscape<small>wide label</small></button><button class="orb${c.orient==='port'?' on':''}" data-or="port"><i class="op"></i>Portrait<small>tall label</small></button></div>
-  <p><b>Label size in cm</b> – as it sits in the printer: Width = across the printer, Length = the way it comes out.</p>
+  <p><b>Label size in cm</b> – Width = across the printer, Length = the way it comes out.</p>
   <div class="sizes">${BSIZES.map(([w,h])=>`<button class="szb${c.w==w&&c.h==h?' on':''}" data-sz="${w}x${h}">${cm(w)} × ${cm(h)}</button>`).join('')}</div>
-  <div class="grid2"><label>Width cm<input type="number" id="bW" min="2" max="8" step="0.1" value="${cm(c.w)}"></label><label>Length cm<input type="number" id="bH" min="1" max="20" step="0.1" value="${cm(c.h)}"></label>
+  <div class="grid2"><label>Width cm<input type="number" id="bW" min="2" max="11" step="0.1" value="${cm(c.w)}"></label><label>Length cm<input type="number" id="bH" min="1" max="20" step="0.1" value="${cm(c.h)}"></label>
   <label>Gap between labels mm<input type="number" id="bG" min="0" max="10" step="0.5" value="${c.gap}"></label><label>Darkness (1–15)<input type="number" id="bD" min="1" max="15" value="${c.density}"></label>
   <label>Move right mm<input type="number" id="bX" step="0.5" value="${c.dx}"></label><label>Move down mm<input type="number" id="bY" step="0.5" value="${c.dy}"></label>
   <label>Text size %<input type="number" id="bT" step="5" min="60" max="160" value="${c.txt}"></label><label>Bar height %<input type="number" id="bB" step="5" min="40" max="100" value="${c.bar}"></label>
   <label>Currency<input type="text" id="bC" value="${esc(c.cur)}"></label></div>
   <div class="lprev"><img id="bPrev" alt="Preview"><small>Preview (changes as you type)</small></div>
-  <label class="chk"><input type="checkbox" id="bkN" ${c.name?'checked':''}> Show product name</label>
-  <label class="chk"><input type="checkbox" id="bkC" ${c.code?'checked':''}> Show item code (search name)</label>
-  <label class="chk"><input type="checkbox" id="bkP" ${c.price?'checked':''}> Show price (Now price)</label>
+  <label class="chk"><input type="checkbox" id="bkN" ${c.name?'checked':''}> Show description (product name)</label>
+  <label class="chk"><input type="checkbox" id="bkC" ${c.code?'checked':''}> Show art number (search name)</label>
+  <label class="chk"><input type="checkbox" id="bkS" ${c.size?'checked':''}> Show size</label>
+  <label class="chk"><input type="checkbox" id="bkP" ${c.price?'checked':''}> Show price (Now price from the price list)</label>
   <label class="chk"><input type="checkbox" id="bkF" ${c.flip?'checked':''}> Turn print upside down</label>
   <label class="chk"><input type="checkbox" id="bkA" ${c.auto?'checked':''}> Print straight away after each scan</label>
-  <div class="box">${btOk()?(nm?'Printer: <b>'+esc(ls('pc.btnick')||nm)+'</b>'+(BT.ch?' – connected':''):'No printer connected yet. Connect it in the price-label ⚙ settings, or tap Print – it asks for the printer.'):'This browser has no Bluetooth printing. Print sends a picture for DLabel.'}</div>
-  ${btOk()?'<button class="btn light" id="bCal">Calibrate printer to this label roll</button><button class="btn light" id="bTest">Print test label</button>':''}
+  <div id="btBox"${c.printer==='zebra'?' hidden':''}>${btOk()?'<button class="btn light" id="bCal">Calibrate Bluetooth printer to this roll</button>':''}</div>
+  <button class="btn light" id="bTest">Print test label</button>
   <div class="pmsg" id="pm"></div>
   <button class="btn" id="bSave">Save</button><button class="btn light" data-close>Close</button>`);
-  let OR=c.orient==='port'?'port':'land';
-  $('panel').querySelectorAll('[data-or]').forEach(b=>b.onclick=()=>{OR=b.dataset.or;$('panel').querySelectorAll('.orb').forEach(x=>x.classList.toggle('on',x===b));});
+  let OR=c.orient==='port'?'port':'land',PR=c.printer==='zebra'?'zebra':'bt';
+  $('panel').querySelectorAll('[data-or]').forEach(b=>b.onclick=()=>{OR=b.dataset.or;$('panel').querySelectorAll('[data-or]').forEach(x=>x.classList.toggle('on',x===b));});
+  $('panel').querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>{PR=b.dataset.pr;$('panel').querySelectorAll('[data-pr]').forEach(x=>x.classList.toggle('on',x===b));$('zBox').hidden=PR!=='zebra';$('btBox').hidden=PR==='zebra';});
   $('panel').querySelectorAll('[data-sz]').forEach(b=>b.onclick=()=>{const [w,h]=b.dataset.sz.split('x');$('bW').value=cm(w);$('bH').value=cm(h);$('panel').querySelectorAll('.szb').forEach(x=>x.classList.toggle('on',x===b));});
   const read=()=>{const n=(id,d,lo,hi)=>{const v=Number($(id).value);return isFinite(v)&&$(id).value!==''?Math.min(hi,Math.max(lo,v)):d;};
-    return {orient:OR,w:Math.round(n('bW',5,2,8)*10),h:Math.round(n('bH',3,1,20)*10),gap:n('bG',2,0,10),density:Math.round(n('bD',10,1,15)),dx:n('bX',0,-20,20),dy:n('bY',0,-20,20),
-      txt:Math.round(n('bT',100,60,160)),bar:Math.round(n('bB',100,40,100)),cur:($('bC').value||'').slice(0,6),name:$('bkN').checked,code:$('bkC').checked,price:$('bkP').checked,flip:$('bkF').checked,auto:$('bkA').checked};};
-  const sample=()=>BCUR||{code:'KB2108',name:'LINEAR CAP',now:54,bcs:['4066747212345'],bc:'4066747212345'};
+    const o={printer:PR,ip:($('bIP').value||'').trim(),dpi:+$('bDpi').value===300?300:203,path:c.path||'/pstprnt',orient:OR,w:Math.round(n('bW',5,2,11)*10),h:Math.round(n('bH',3,1,20)*10),gap:n('bG',2,0,10),density:Math.round(n('bD',10,1,15)),dx:n('bX',0,-20,20),dy:n('bY',0,-20,20),
+      txt:Math.round(n('bT',100,60,160)),bar:Math.round(n('bB',100,40,100)),cur:($('bC').value||'').slice(0,6),name:$('bkN').checked,code:$('bkC').checked,size:$('bkS').checked,price:$('bkP').checked,flip:$('bkF').checked,auto:$('bkA').checked};
+    o.dpmm=o.printer==='zebra'&&o.dpi===300?12:8;return o;};
+  const sample=()=>BCUR||{code:'IE3473',name:'ULTRABOOST 5 RUNNING SHOE',size:'42 2/3',now:599,bcs:['4066756123459'],bc:'4066756123459'};
   const prev=()=>{try{const cv=drawLabel(sample(),read(),designBarcode);$('bPrev').src=(cv.view||cv).toDataURL('image/png');}catch(e){}};
-  $('panel').querySelectorAll('input').forEach(i=>i.addEventListener('input',prev));$('panel').querySelectorAll('[data-or],[data-sz]').forEach(b=>b.addEventListener('click',()=>setTimeout(prev,0)));
+  $('panel').querySelectorAll('input,select').forEach(i=>i.addEventListener('input',prev));$('panel').querySelectorAll('[data-or],[data-sz],[data-pr]').forEach(b=>b.addEventListener('click',()=>setTimeout(prev,0)));
   prev();
   $('bSave').onclick=()=>{bsave(read());pm('Saved.','ok');setTimeout(()=>{closeSheet();renderBc();},400);};
   if($('bCal'))$('bCal').onclick=async()=>{const c2=read();bsave(c2);
     try{pm('Calibrating… the printer feeds a few labels to measure them.','');await btConnect(false);
       await btSend(new TextEncoder().encode(`SIZE ${c2.w} mm,${c2.h} mm\r\nGAP ${c2.gap} mm,0 mm\r\nGAPDETECT\r\nHOME\r\n`));
-      pm('Done ✓  Now tap Print test label. (Before printing price tags again, calibrate there too if you change the roll.)','ok');}catch(e){pm(e&&e.name==='NotFoundError'?'No printer chosen.':(e.message||String(e)),'bad');}};
-  if($('bTest'))$('bTest').onclick=async()=>{const c2=read();bsave(c2);
-    try{pm('Printing test label…','');await btConnect(false);await btSend(tsplBytes(drawLabel(sample(),c2,designBarcode),c2,1));pm('Test label printed ✓','ok');}catch(e){pm(e&&e.name==='NotFoundError'?'No printer chosen.':(e.message||String(e)),'bad');}};
+      pm('Done ✓  Now tap Print test label.','ok');}catch(e){pm(e&&e.name==='NotFoundError'?'No printer chosen.':(e.message||String(e)),'bad');}};
+  $('bTest').onclick=async()=>{const c2=read();bsave(c2);const cv=drawLabel(sample(),c2,designBarcode);
+    try{if(c2.printer==='zebra'){pm('Sending test label to the Zebra…','');await zebraSend(zplBytes(cv,c2,1),c2);pm('Sent ✓  If nothing printed, check the IP address on the Zebra screen (Settings → Network → IP address).','ok');}
+      else{pm('Printing test label…','');await btConnect(false);await btSend(tsplBytes(cv,c2,1));pm('Test label printed ✓','ok');}}
+    catch(e){pm(e&&e.name==='NotFoundError'?'No printer chosen.':(e.message||String(e)),'bad');}};
 }
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 setMode(MODE);
+cacheGet('bclist').then(d=>{if(d&&d.rows){BL=bcIndex(d);renderBc();}});
 
 /* ---------- Excel reading (xlsx / xlsb / csv) ---------- */
 async function unzip(buf){
