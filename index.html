@@ -620,20 +620,20 @@ function bcWidths(code){
   if(eanOk(code))return {type:'EAN-13',w:eanWidths(code),text:code};
   return {type:'Code 128',w:c128vals(code),text:code};}
 
-const BDEF={bver:3,w:50,h:25,gap:3,density:10,flip:false,dx:0,dy:0,orient:'port',name:true,code:true,size:true,price:true,cur:'QR',txt:100,bar:100,auto:false,
+const BDEF={bver:4,w:50,h:25,gap:3,density:10,flip:false,dx:0,dy:0,orient:'land',name:true,code:true,size:true,price:true,cur:'QR',txt:100,bar:100,auto:false,
   printer:'zebra',ip:'',dpi:203,path:'/pstprnt'};
 const BSIZES=[[50,25],[25,50],[50,30],[50,25],[60,40],[40,30],[40,20],[100,50],[79,40]];
 function bcfg(pr){let c={};try{c=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e){}if(pr)c.printer=pr;
   if((c.bver||0)<3){c.w=50;c.h=25;c.orient='port';c.price=true;c.gap=3;c.sz={};c.bver=3;}   // one-time switch to the 2.5 x 5 cm sticker (loaded sideways)
+  if((c.bver||0)<4){c.orient='land';if(c.sz&&c.sz.zebra)c.sz.zebra.orient='land';c.bver=4;}   // Zebra sticker: wide style
   const o=Object.assign({},BDEF,c);
   const s=(o.sz||{})[o.printer==='zebra'?'zebra':'bt'];if(s){o.w=s.w;o.h=s.h;o.orient=s.orient||o.orient;o.gap=s.gap!=null?s.gap:o.gap;o.dx=s.dx||0;o.dy=s.dy||0;o.flip=!!s.flip;o.density=s.density||o.density;}else{o.w=BDEF.w;o.h=BDEF.h;o.orient=BDEF.orient;o.gap=BDEF.gap;o.dx=0;o.dy=0;}if(o.printer!=='zebra'){const l=lcfg();Object.assign(o,{w:l.w,h:l.h,orient:l.orient,gap:l.gap,density:l.density,dx:l.dx,dy:l.dy,flip:l.flip,cur:l.cur||o.cur,price:true,name:false,code:false,size:false});}
   else o.price=false;
   o.dpmm=o.printer==='zebra'&&+o.dpi===300?12:8;return o;}
-function bsave(c){const o=Object.assign({},c,{bver:3});delete o.dpmm;o.sz=Object.assign({},(function(){try{return (JSON.parse(ls('pc.bclabel')||'{}')||{}).sz||{};}catch(e){return {};}})());
+function bsave(c){const o=Object.assign({},c,{bver:4});delete o.dpmm;o.sz=Object.assign({},(function(){try{return (JSON.parse(ls('pc.bclabel')||'{}')||{}).sz||{};}catch(e){return {};}})());
   o.sz[o.printer==='zebra'?'zebra':'bt']={w:o.w,h:o.h,orient:o.orient,gap:o.gap,dx:o.dx,dy:o.dy,flip:o.flip,density:o.density};ls('pc.bclabel',JSON.stringify(o));}
 function designBarcode(it,c,W,H){
   if(c.printer!=='zebra')return designPriceBc(it,c,W,H);
-  if(H>=W*1.4)return designTag(it,c,W,H);
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;
   const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);g.fillStyle='#000';g.textBaseline='middle';
   const D=c.dpmm||DPMM,SANS='"Arial Narrow",Arial,Roboto,sans-serif',t=(+c.txt||100)/100,pad=Math.round(1.5*D);
