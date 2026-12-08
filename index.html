@@ -841,7 +841,7 @@ function setMode(m){MODE=m;try{localStorage.setItem('pc.mode',m);}catch(e){}
   $('q').value='';renderBc();selQ();}
 
 /* barcode file shared through Google Drive, like the price list: upload once, every device gets it */
-let BC_OLD_SERVER=false;
+let BC_OLD_SERVER=false,BC_ERR='';
 async function bcSync(force){
   try{const m=await gas('getMetaB');BC_OLD_SERVER=false;
     if(!m){if(BL&&BL.ver){BL=null;BCUR=null;BPICK=null;await cacheDel('bclist');renderBc();}return;}
@@ -861,23 +861,26 @@ function askPin(why){return new Promise(res=>{
   const go=async()=>{const v=$('bpin').value.trim();if(!v)return;pm('Checking…','');try{await gas('checkPin',v);PIN=v;try{sessionStorage.setItem('pc.pin',v);}catch(e){}closeSheet();res(v);}catch(e){pm(/PIN/i.test(e.message)?'Wrong PIN.':e.message,'bad');}};
   $('bpinGo').onclick=go;$('bpin').onkeydown=e=>{if(e.key==='Enter')go();};
   $('panel').querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>res(null)));});}
+function bcPlain(){return BL?{name:BL.name,date:BL.date,sheet:BL.sheet,ohLabel:BL.ohLabel,cols:BL.cols,rows:BL.rows}:null;}
 async function bcUpload(d){
+  BC_ERR='';
   if(!API){await cacheSet('bclist',d);BL=bcIndex(d);return 'nolink';}
   const pin=await askPin('To share the barcode file with every device, type the manager PIN (the same PIN as for the price list).');
   if(!pin){await cacheSet('bclist',d);BL=bcIndex(d);return 'local';}
   const text=JSON.stringify(d),n=Math.ceil(text.length/CHUNK);
   const id=Array.from({length:12},()=>'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random()*36)]).join('');
-  try{for(let i=0;i<n;i++){showMsg('Uploading the barcode file… '+(i+1)+' of '+n,'');await gas('uploadChunk',pin,id,i,text.slice(i*CHUNK,(i+1)*CHUNK));}
+  try{for(let i=0;i<n;i++){showMsg('Uploading the barcode file to Google… '+(i+1)+' of '+n+' (keep the app open)','');await gas('uploadChunk',pin,id,i,text.slice(i*CHUNK,(i+1)*CHUNK));}
     const m=await gas('finishUploadB',pin,id,n,{name:d.name,count:d.rows.length});
     d.ver=m.ver;d.uploaded=m.uploaded;await cacheSet('bclist',d);BL=bcIndex(d);return 'shared';}
   catch(e){if(/PIN/i.test(e.message)){PIN=null;try{sessionStorage.removeItem('pc.pin');}catch(_){}}
     await cacheSet('bclist',d);BL=bcIndex(d);
-    if(/Unknown action/i.test(e.message)){BC_OLD_SERVER=true;return 'old';}throw e;}
+    if(/Unknown action/i.test(e.message)){BC_OLD_SERVER=true;BC_ERR='The price app’s Apps Script is the old version. Paste the new Code.gs and deploy a New version.';return 'old';}
+    BC_ERR=e.message||String(e);throw e;}
 }
-function bcFileLine(){return BL?`📎 <b>${esc(BL.name)}</b> · ${BL.rows.length} barcodes · ${esc(BL.uploaded||new Date(BL.date).toLocaleDateString())}${BL.ver?' · on all devices':' · <b style="color:#c00">only on this PDT</b>'}`:'No barcode file yet – attach the Excel with Barcode, Product name, Search name, Size and OH. It is shared with every device.';}
+function bcFileLine(){return BL?`📎 <b>${esc(BL.name)}</b> · ${BL.rows.length} barcodes · ${esc(BL.uploaded||new Date(BL.date).toLocaleDateString())}${BL.ver?' · on all devices':' · <b style="color:#c00">only on this PDT</b>'}${!BL.ver&&BC_ERR?'<br><small style="color:#c00">Not shared: '+esc(BC_ERR)+'</small>':''}`:'No barcode file yet – attach the Excel with Barcode, Product name, Search name, Size and OH. It is shared with every device.';}
 function renderBc(){
   const box=$('bcBox');if(!box)return;
-  const head=`<div class="bcFile"><span>${bcFileLine()}</span><button class="szb" id="bcAttach">${BL?'Replace':'📎 Attach file'}</button>${BL?'<button class="szb" id="bcDel">Delete</button>':''}<input type="file" id="bcFileIn" accept=".xlsx,.xlsb,.csv" hidden></div>`;
+  const head=`<div class="bcFile"><span>${bcFileLine()}</span>${BL&&!BL.ver&&API?'<button class="szb" id="bcShare" style="background:#000;color:#fff">Share with all devices</button>':''}<button class="szb" id="bcAttach">${BL?'Replace':'📎 Attach file'}</button>${BL?'<button class="szb" id="bcDel">Delete</button>':''}<input type="file" id="bcFileIn" accept=".xlsx,.xlsb,.csv" hidden></div>`;
   let body='';
   if(BPICK){body=`<div class="bcPick"><span>Size</span>${BPICK.map(i=>{const r=BL.rows[i];return `<button class="szb" data-row="${i}">${esc(r[3]||'—')}${r[4]!=null?`<small> · OH ${fmt(r[4])}</small>`:''}</button>`;}).join('')}</div><div class="bcEmpty">Tap a size – its barcode is filled in automatically.</div>`;}
   else if(!BCUR){body='<div class="bcEmpty">Scan a barcode, or type the art number (search name) and pick the size.</div>';}
@@ -888,6 +891,9 @@ function renderBc(){
   const cf=bcfg();
   box.innerHTML=head+body+`<div class="prsw"><span>Printer</span><button data-bpr="zebra" aria-pressed="${cf.printer==='zebra'}">Zebra</button><button data-bpr="bt" aria-pressed="${cf.printer!=='zebra'}">HOIN</button></div><div class="bpst">${cf.printer==='zebra'?(cf.zconn==='ip'?(cf.ip?'Zebra at '+esc(cf.ip):'Zebra IP not set yet – tap ⚙'):(ZB.ch?'Zebra connected: '+esc(ls('pc.zbtname')||'Zebra'):ls('pc.zbtname')?'Zebra: '+esc(ls('pc.zbtname'))+' (Bluetooth – connects when you print)':'Zebra by Bluetooth – connects when you print, or tap ⚙ → Connect Zebra')):(BT.ch?'HOIN connected: '+esc(ls('pc.btnick')||BT.dev&&BT.dev.name||'printer'):btOk()?'HOIN connects by Bluetooth when you print':'This browser has no Bluetooth – use Chrome on Android')}</div><div class="pbar"><button class="pbtn" id="bPrint"${BCUR?'':' disabled'}>🖨 Print barcode</button><button class="pset" id="bSetB" title="Barcode label & Zebra printer settings">⚙</button></div>`;
   $('bcAttach').onclick=()=>$('bcFileIn').click();
+  if($('bcShare'))$('bcShare').onclick=async()=>{const d=bcPlain();if(!d)return;$('bcShare').disabled=true;
+    try{const how=await bcUpload(d);renderBc();showMsg(how==='shared'?'Barcode file shared with every device ✓':how==='old'?BC_ERR:'Not shared – the manager PIN is needed.',how==='shared'?'ok':'bad');}
+    catch(e){renderBc();showMsg('Could not share the barcode file: '+(e.message||e),'bad');}selQ();};
   $('bcFileIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;showMsg('Reading '+f.name+'…','');
     try{const d=buildBcList(await readWorkbook(f),f.name);const how=await bcUpload(d);BCUR=null;BPICK=null;renderBc();
       if(how==='old'){showMsg('Saved on this PDT only. To share it with all devices, update the price app’s Apps Script (new Code.gs) and deploy a New version.','bad');selQ();return;}
@@ -895,7 +901,7 @@ function renderBc(){
       if(how==='local'){showMsg('Saved on this PDT only (no PIN typed). Attach again with the PIN to share it with every device.','bad');selQ();return;}
       const miss=['sn','name','size','oh'].filter(k=>!d.cols[k]).map(k=>({sn:'Search name',name:'Product name',size:'Size',oh:'OH'}[k]));
       showMsg('Barcode file ready on all devices: '+d.rows.length+' barcodes'+(miss.length?' (no column found for: '+miss.join(', ')+')':'')+'.',miss.length?'bad':'ok');}
-    catch(err){showMsg(err.message||String(err),'bad');}selQ();};
+    catch(err){renderBc();showMsg((BL&&!BL.ver?'Saved on this PDT, but not shared: ':'')+(err.message||String(err)),'bad');}selQ();};
   if($('bcDel'))$('bcDel').onclick=async()=>{if(!confirm(BL&&BL.ver?'Delete the barcode file from ALL devices?':'Delete the barcode file from this PDT?'))return;
     if(BL&&BL.ver){const pin=await askPin('To delete the barcode file for every device, type the manager PIN.');if(!pin)return;try{await gas('deleteListB',pin);}catch(e){showMsg(e.message,'bad');return;}}
     await cacheDel('bclist');BL=null;BCUR=null;BPICK=null;renderBc();showMsg('Barcode file deleted.','ok');selQ();};

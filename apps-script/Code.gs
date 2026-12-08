@@ -93,36 +93,39 @@ function getMetaB() { return bmeta_(); }
 function getChunkB(ver, i) {
   const m = bmeta_();
   if (!m || m.ver !== ver) throw new Error('The barcode file was changed. Loading the new one…');
-  const s = DriveApp.getFileById(m.fileId).getBlob().getDataAsString('UTF-8');
-  return s.slice(i * CHUNK, (i + 1) * CHUNK);
+  return DriveApp.getFileById(m.parts[i]).getBlob().getDataAsString('UTF-8');
 }
+/* The barcode file can be very big (Google allows max 10 MB per text file),
+   so it is kept as the uploaded pieces (under 1 MB each) instead of one joined file. */
 function finishUploadB(pin, id, n, info) {
   pin_(pin);
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     const f = folder_(), parts = [];
+    let size = 0;
     for (let i = 0; i < n; i++) {
       const it = f.getFilesByName('upload_' + id + '_' + i + '.part');
       if (!it.hasNext()) throw new Error('Upload piece ' + (i + 1) + ' is missing. Please upload again.');
-      const file = it.next(); parts.push(file.getBlob().getDataAsString('UTF-8')); file.setTrashed(true);
+      const file = it.next(); file.setName('barcodes_' + id + '_' + i + '.part'); parts.push(file.getId());
+      size += file.getSize ? file.getSize() : 0;
     }
-    const text = parts.join('');
-    JSON.parse(text);
-    const file = f.createFile('barcodes_' + id + '.json', text, MimeType.PLAIN_TEXT);
     const old = bmeta_();
-    if (old && old.fileId) { try { DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) {} }
+    trashB_(old);
     const m = Object.assign({}, info || {}, {
-      ver: id, fileId: file.getId(), size: text.length, chunks: Math.ceil(text.length / CHUNK),
+      ver: id, parts: parts, size: size, chunks: n,
       uploaded: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm')
     });
     PropertiesService.getScriptProperties().setProperty('meta_bc', JSON.stringify(m));
     return m;
   } finally { lock.releaseLock(); }
 }
+function trashB_(m) {
+  if (!m) return;
+  (m.parts || []).concat(m.fileId ? [m.fileId] : []).forEach(id => { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) {} });
+}
 function deleteListB(pin) {
   pin_(pin);
-  const old = bmeta_();
-  if (old && old.fileId) { try { DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) {} }
+  trashB_(bmeta_());
   PropertiesService.getScriptProperties().deleteProperty('meta_bc');
   return true;
 }
