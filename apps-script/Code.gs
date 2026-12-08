@@ -83,12 +83,57 @@ function deleteList(pin) {
   return true;
 }
 
+
+/* ---------- Barcode file (Barcode print window): same idea as the price list, kept separately ---------- */
+function bmeta_() {
+  const s = PropertiesService.getScriptProperties().getProperty('meta_bc');
+  return s ? JSON.parse(s) : null;
+}
+function getMetaB() { return bmeta_(); }
+function getChunkB(ver, i) {
+  const m = bmeta_();
+  if (!m || m.ver !== ver) throw new Error('The barcode file was changed. Loading the new one…');
+  const s = DriveApp.getFileById(m.fileId).getBlob().getDataAsString('UTF-8');
+  return s.slice(i * CHUNK, (i + 1) * CHUNK);
+}
+function finishUploadB(pin, id, n, info) {
+  pin_(pin);
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const f = folder_(), parts = [];
+    for (let i = 0; i < n; i++) {
+      const it = f.getFilesByName('upload_' + id + '_' + i + '.part');
+      if (!it.hasNext()) throw new Error('Upload piece ' + (i + 1) + ' is missing. Please upload again.');
+      const file = it.next(); parts.push(file.getBlob().getDataAsString('UTF-8')); file.setTrashed(true);
+    }
+    const text = parts.join('');
+    JSON.parse(text);
+    const file = f.createFile('barcodes_' + id + '.json', text, MimeType.PLAIN_TEXT);
+    const old = bmeta_();
+    if (old && old.fileId) { try { DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) {} }
+    const m = Object.assign({}, info || {}, {
+      ver: id, fileId: file.getId(), size: text.length, chunks: Math.ceil(text.length / CHUNK),
+      uploaded: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm')
+    });
+    PropertiesService.getScriptProperties().setProperty('meta_bc', JSON.stringify(m));
+    return m;
+  } finally { lock.releaseLock(); }
+}
+function deleteListB(pin) {
+  pin_(pin);
+  const old = bmeta_();
+  if (old && old.fileId) { try { DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) {} }
+  PropertiesService.getScriptProperties().deleteProperty('meta_bc');
+  return true;
+}
+
 /** API for the installable app (GitHub Pages). Same functions as above, called with JSON. */
 function doPost(e) {
   let out;
   try {
     const req = JSON.parse(e.postData.contents);
-    const fns = { getMeta: getMeta, checkPin: checkPin, getChunk: getChunk, uploadChunk: uploadChunk, finishUpload: finishUpload, deleteList: deleteList };
+    const fns = { getMeta: getMeta, checkPin: checkPin, getChunk: getChunk, uploadChunk: uploadChunk, finishUpload: finishUpload, deleteList: deleteList,
+                  getMetaB: getMetaB, getChunkB: getChunkB, finishUploadB: finishUploadB, deleteListB: deleteListB };
     const f = fns[req.fn];
     if (!f) throw new Error('Unknown action');
     const r = f.apply(null, req.args || []);
