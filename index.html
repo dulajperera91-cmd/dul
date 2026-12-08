@@ -862,6 +862,7 @@ function askPin(why){return new Promise(res=>{
   $('bpinGo').onclick=go;$('bpin').onkeydown=e=>{if(e.key==='Enter')go();};
   $('panel').querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>res(null)));});}
 async function bcUpload(d){
+  if(!API){await cacheSet('bclist',d);BL=bcIndex(d);return 'nolink';}
   const pin=await askPin('To share the barcode file with every device, type the manager PIN (the same PIN as for the price list).');
   if(!pin){await cacheSet('bclist',d);BL=bcIndex(d);return 'local';}
   const text=JSON.stringify(d),n=Math.ceil(text.length/CHUNK);
@@ -890,6 +891,7 @@ function renderBc(){
   $('bcFileIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;showMsg('Reading '+f.name+'…','');
     try{const d=buildBcList(await readWorkbook(f),f.name);const how=await bcUpload(d);BCUR=null;BPICK=null;renderBc();
       if(how==='old'){showMsg('Saved on this PDT only. To share it with all devices, update the price app’s Apps Script (new Code.gs) and deploy a New version.','bad');selQ();return;}
+      if(how==='nolink'){showMsg('Barcode file ready on this PDT: '+d.rows.length+' barcodes.','ok');selQ();return;}
       if(how==='local'){showMsg('Saved on this PDT only (no PIN typed). Attach again with the PIN to share it with every device.','bad');selQ();return;}
       const miss=['sn','name','size','oh'].filter(k=>!d.cols[k]).map(k=>({sn:'Search name',name:'Product name',size:'Size',oh:'OH'}[k]));
       showMsg('Barcode file ready on all devices: '+d.rows.length+' barcodes'+(miss.length?' (no column found for: '+miss.join(', ')+')':'')+'.',miss.length?'bad':'ok');}
