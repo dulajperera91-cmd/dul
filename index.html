@@ -621,7 +621,7 @@ function bcWidths(code){
   return {type:'Code 128',w:c128vals(code),text:code};}
 
 const BDEF={bver:4,w:50,h:25,gap:3,density:10,flip:false,dx:0,dy:0,orient:'land',name:true,code:true,size:true,price:true,cur:'QR',txt:100,bar:100,auto:false,
-  printer:'zebra',ip:'',dpi:203,path:'/pstprnt'};
+  printer:'zebra',zconn:'bt',ip:'',dpi:203,path:'/pstprnt'};
 const BSIZES=[[50,25],[25,50],[50,30],[50,25],[60,40],[40,30],[40,20],[100,50],[79,40]];
 function bcfg(pr){let c={};try{c=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e){}if(pr)c.printer=pr;
   if((c.bver||0)<3){c.w=50;c.h=25;c.orient='port';c.price=true;c.gap=3;c.sz={};c.bver=3;}   // one-time switch to the 2.5 x 5 cm sticker (loaded sideways)
@@ -710,13 +710,58 @@ function designTag(it,c,W,H){
   const im=g.getImageData(0,0,W,H),dd=im.data;for(let i=0;i<dd.length;i+=4){const v=(dd[i]*299+dd[i+1]*587+dd[i+2]*114)/1000<160?0:255;dd[i]=dd[i+1]=dd[i+2]=v;dd[i+3]=255;}g.putImageData(im,0,0);
   return cv;
 }
+/* ---------- Zebra over Bluetooth (BLE, Zebra "Parser Service") – its own connection, never mixed with the HOIN ---------- */
+const ZSVC='38eb4a80-c570-11e3-9507-0002a5d5c51b',ZWR='38eb4a82-c570-11e3-9507-0002a5d5c51b';
+const ZB={dev:null,ch:null,chunk:180};
+function zbtRequest(all){
+  if(all)return navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[ZSVC]});
+  const f=[{services:[ZSVC]},{namePrefix:'ZT'},{namePrefix:'Zebra'},{namePrefix:'ZEBRA'},{namePrefix:'XX'},{namePrefix:'D'}];const nm=ls('pc.zbtname');if(nm)f.unshift({name:nm});
+  return navigator.bluetooth.requestDevice({filters:f,optionalServices:[ZSVC]});
+}
+async function zbtConnect(pick,all){
+  if(!btOk())throw new Error('This browser cannot use Bluetooth. Use Chrome on Android.');
+  if(ZB.ch&&ZB.dev&&ZB.dev.gatt.connected&&!pick)return ZB.ch;
+  let dev=ZB.dev;
+  if(!dev&&!pick&&navigator.bluetooth.getDevices){try{const id=ls('pc.zbtid');const ds=await navigator.bluetooth.getDevices();dev=ds.find(x=>x.id===id)||null;}catch(e){}}
+  if(pick&&ZB.dev){try{if(ZB.dev.gatt.connected)ZB.dev.gatt.disconnect();}catch(e){}ZB.dev=null;ZB.ch=null;}
+  if(!dev||pick){dev=await zbtRequest(all);
+    const saved=ls('pc.zbtid');
+    if(!pick&&saved&&dev.id!==saved)throw new Error('That is not this PDT’s Zebra. Nothing was printed. Pick the right one, or go to barcode ⚙ → Connect Zebra to change it.');}
+  ZB.dev=dev;ls('pc.zbtid',dev.id);ls('pc.zbtname',dev.name||'Zebra');
+  dev.addEventListener('gattserverdisconnected',()=>{ZB.ch=null;});
+  const server=await dev.gatt.connect();
+  let ch=null;
+  try{const s=await server.getPrimaryService(ZSVC);ch=await s.getCharacteristic(ZWR);}catch(e){}
+  if(!ch){try{ch=await btFindChar(server);}catch(e){}}
+  if(!ch){try{dev.gatt.disconnect();}catch(e){}throw new Error('Connected, but this Zebra did not offer Bluetooth printing (Bluetooth LE). Use the IP address option instead.');}
+  ZB.ch=ch;return ch;
+}
+async function zbtSend(text,onp){
+  const bytes=new TextEncoder().encode(text);
+  const ch=await zbtConnect(false);const noResp=ch.properties.writeWithoutResponse&&ch.writeValueWithoutResponse;
+  const w=async part=>{if(ch.properties.write&&ch.writeValueWithResponse)await ch.writeValueWithResponse(part);else if(noResp)await ch.writeValueWithoutResponse(part);else await ch.writeValue(part);};
+  for(let i=0;i<bytes.length;){const n=Math.min(ZB.chunk,bytes.length-i),part=bytes.slice(i,i+n);
+    try{await w(part);}catch(e){if(ZB.chunk>20){ZB.chunk=20;continue;}throw e;}
+    i+=n;if(onp)onp(i/bytes.length);}
+}
+/* ZPL picture data packed small (Zebra's own compression) so Bluetooth stays quick */
+function zplPack(rows){
+  const cnt=n=>{let s='';while(n>=400){s+='z';n-=400;}if(n>=20){s+=String.fromCharCode(103+Math.floor(n/20)-1);n%=20;}if(n>0)s+=String.fromCharCode(71+n-1);return s;};
+  let out='',prev=null;
+  for(const row of rows){
+    if(row===prev){out+=':';continue;}prev=row;
+    let r=row.replace(/0+$/,''),tail=r.length<row.length;let s='';
+    for(let i=0;i<r.length;){let j=i;while(j<r.length&&r[j]===r[i])j++;const n=j-i;s+=(n>1?cnt(n):'')+r[i];i=j;}
+    out+=s+(tail?',':'');}
+  return out;
+}
 /* Zebra (ZPL) over the shop network: the label goes as one picture (^GF), sent to the printer's built-in web page /pstprnt */
 function zplBytes(cv,c,copies){
   const W=cv.width,H=cv.height,bpr=Math.ceil(W/8),d=cv.getContext('2d').getImageData(0,0,W,H).data,hex=[];
   const HX='0123456789ABCDEF';
   for(let y=0;y<H;y++){let row='';for(let b=0;b<bpr;b++){let v=0;for(let k=0;k<8;k++){const x=b*8+k;if(x<W&&d[(y*W+x)*4]<128)v|=0x80>>k;}row+=HX[v>>4]+HX[v&15];}hex.push(row);}
   const dx=Math.round((+c.dx||0)*c.dpmm),dy=Math.round((+c.dy||0)*c.dpmm);
-  return `^XA^PW${W}^LL${H}^LH${Math.max(0,dx)},${Math.max(0,dy)}${c.flip?'^POI':'^PON'}^MD${Math.round(((+c.density||10)-10)*3/5)}^FO0,0^GFA,${bpr*H},${bpr*H},${bpr},${hex.join('')}^FS^PQ${Math.max(1,copies|0)}^XZ`;
+  return `^XA^PW${W}^LL${H}^LH${Math.max(0,dx)},${Math.max(0,dy)}${c.flip?'^POI':'^PON'}^MD${Math.round(((+c.density||10)-10)*3/5)}^FO0,0^GFA,${bpr*H},${bpr*H},${bpr},${zplPack(hex)}^FS^PQ${Math.max(1,copies|0)}^XZ`;
 }
 function zebraUrl(c){let ip=String(c.ip||'').trim().replace(/^https?:\/\//i,'').replace(/\/.*$/,'');return ip?'http://'+ip+(c.path||'/pstprnt'):'';}
 async function zebraSend(zpl,c){
@@ -806,7 +851,7 @@ function renderBc(){
      ${BCUR.bcs&&BCUR.bcs.length>1?`<div class="bcPick"><span>Barcode</span>${BCUR.bcs.map(b=>`<button class="szb${b===BCUR.bc?' on':''}" data-bc="${esc(b)}">${esc(b)}</button>`).join('')}</div>`:''}
      <div class="copies"><span>Copies</span><button class="cbtn" id="bMinus">−</button><b id="bN">${BCOP}</b><button class="cbtn" id="bPlus">+</button></div>`;}
   const cf=bcfg();
-  box.innerHTML=head+body+`<div class="prsw"><span>Printer</span><button data-bpr="zebra" aria-pressed="${cf.printer==='zebra'}">Zebra</button><button data-bpr="bt" aria-pressed="${cf.printer!=='zebra'}">HOIN</button></div><div class="bpst">${cf.printer==='zebra'?(cf.ip?'Zebra at '+esc(cf.ip):'Zebra IP not set yet – tap ⚙'):(BT.ch?'HOIN connected: '+esc(ls('pc.btnick')||BT.dev&&BT.dev.name||'printer'):btOk()?'HOIN connects by Bluetooth when you print':'This browser has no Bluetooth – use Chrome on Android')}</div><div class="pbar"><button class="pbtn" id="bPrint"${BCUR?'':' disabled'}>🖨 Print barcode</button><button class="pset" id="bSetB" title="Barcode label & Zebra printer settings">⚙</button></div>`;
+  box.innerHTML=head+body+`<div class="prsw"><span>Printer</span><button data-bpr="zebra" aria-pressed="${cf.printer==='zebra'}">Zebra</button><button data-bpr="bt" aria-pressed="${cf.printer!=='zebra'}">HOIN</button></div><div class="bpst">${cf.printer==='zebra'?(cf.zconn==='ip'?(cf.ip?'Zebra at '+esc(cf.ip):'Zebra IP not set yet – tap ⚙'):(ZB.ch?'Zebra connected: '+esc(ls('pc.zbtname')||'Zebra'):ls('pc.zbtname')?'Zebra: '+esc(ls('pc.zbtname'))+' (Bluetooth – connects when you print)':'Zebra by Bluetooth – connects when you print, or tap ⚙ → Connect Zebra')):(BT.ch?'HOIN connected: '+esc(ls('pc.btnick')||BT.dev&&BT.dev.name||'printer'):btOk()?'HOIN connects by Bluetooth when you print':'This browser has no Bluetooth – use Chrome on Android')}</div><div class="pbar"><button class="pbtn" id="bPrint"${BCUR?'':' disabled'}>🖨 Print barcode</button><button class="pset" id="bSetB" title="Barcode label & Zebra printer settings">⚙</button></div>`;
   $('bcAttach').onclick=()=>$('bcFileIn').click();
   $('bcFileIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;showMsg('Reading '+f.name+'…','');
     try{const d=buildBcList(await readWorkbook(f),f.name);await cacheSet('bclist',d);BL=bcIndex(d);BCUR=null;BPICK=null;renderBc();
@@ -819,13 +864,16 @@ function renderBc(){
   if($('bMinus')){$('bMinus').onclick=()=>{BCOP=Math.max(1,BCOP-1);$('bN').textContent=BCOP;selQ();};$('bPlus').onclick=()=>{BCOP=Math.min(99,BCOP+1);$('bN').textContent=BCOP;selQ();};}
   $('bPrint').onclick=()=>bcPrint();$('bSetB').onclick=()=>bcSettings();
   box.querySelectorAll('[data-bpr]').forEach(b=>b.onclick=async()=>{bcfg();let raw={};try{raw=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e){}if((raw.bver||0)<3)bsave(bcfg());try{raw=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e){}raw.printer=b.dataset.bpr;ls('pc.bclabel',JSON.stringify(raw));const c2=bcfg();renderBc();
+    if(c2.printer==='zebra'&&c2.zconn!=='ip'&&btOk()&&!ZB.ch&&!ls('pc.zbtid')){showMsg('Choose the Zebra in the Bluetooth list…','');try{await zbtConnect(true);showMsg('Zebra connected ✓','ok');}catch(e){showMsg(e&&e.name==='NotFoundError'?'No Zebra chosen. Tap ⚙ → Connect Zebra.':(e.message||String(e)),'bad');}renderBc();}
     if(c2.printer==='bt'&&btOk()&&!BT.ch){showMsg('Choose the HOIN printer in the Bluetooth list…','');try{await btConnect(!ls('pc.btid'));showMsg('HOIN printer connected ✓','ok');}catch(e){showMsg(e&&e.name==='NotFoundError'?'No printer chosen. Tap HOIN again to connect.':(e.message||String(e)),'bad');}renderBc();}selQ();});
 }
 async function bcPrint(){
   if(!BCUR)return;const c=bcfg(),btn=$('bPrint');if(btn)btn.disabled=true;
   const cv=drawLabel(BCUR,c,designBarcode);
   try{
-    if(c.printer==='zebra'){showMsg('Sending to the Zebra printer…','');await zebraSend(zplBytes(cv,c,BCOP),c);showMsg((BCOP>1?BCOP+' barcode labels':'Barcode label')+' sent to the Zebra ✓','ok');}
+    if(c.printer==='zebra'){showMsg(c.zconn==='ip'?'Sending to the Zebra printer…':'Connecting to the Zebra by Bluetooth…','');
+      if(c.zconn==='ip')await zebraSend(zplBytes(cv,c,BCOP),c);else await zbtSend(zplBytes(cv,c,BCOP),p=>showMsg('Printing… '+Math.round(p*100)+'%',''));
+      showMsg((BCOP>1?BCOP+' barcode labels':'Barcode label')+' sent to the Zebra ✓','ok');}
     else if(!btOk()){const r=await shareImage(cv,'Barcode '+BCUR.code);showMsg(r==='cancel'?'':'Picture ready – print it with DLabel ('+cm(c.w)+' × '+cm(c.h)+' cm).','ok');}
     else{showMsg('Connecting to the printer…','');await btConnect(false);
       await btSend(tsplBytes(cv,c,BCOP),p=>showMsg('Printing… '+Math.round(p*100)+'%',''));
@@ -839,8 +887,10 @@ function bcSettings(){
   <p class="note">Only for barcode labels. The price-label settings and printer are not changed.</p>
   <p><b>Barcode printer</b></p>
   <div class="orient"><button class="orb${c.printer==='zebra'?' on':''}" data-pr="zebra">Zebra (IP address)<small>e.g. ZT410 on the shop network</small></button><button class="orb${c.printer!=='zebra'?' on':''}" data-pr="bt">Bluetooth<small>the HOIN label printer</small></button></div>
-  <div id="zBox" class="grid2"${c.printer==='zebra'?'':' hidden'}><label>Zebra IP address<input type="text" id="bIP" inputmode="decimal" placeholder="e.g. 192.168.1.50" value="${esc(c.ip)}"></label>
-   <label>Printer resolution<select id="bDpi" style="display:block;width:100%;font-size:17px;padding:8px;border:2px solid #888;border-radius:6px;margin-top:3px"><option value="203"${+c.dpi!==300?' selected':''}>203 dpi</option><option value="300"${+c.dpi===300?' selected':''}>300 dpi</option></select></label></div>
+  <div id="zBox"${c.printer==='zebra'?'':' hidden'}><p><b>Connect the Zebra by</b></p><div class="orient"><button class="orb${c.zconn!=='ip'?' on':''}" data-zc="bt">Bluetooth<small>pair with this PDT</small></button><button class="orb${c.zconn==='ip'?' on':''}" data-zc="ip">IP address<small>shop network</small></button></div>
+   <div id="zBt"${c.zconn==='ip'?' hidden':''}><div class="box" id="zbtStat">${ls('pc.zbtname')?'Zebra: <b>'+esc(ls('pc.zbtname'))+'</b>'+(ZB.ch?' – connected':''):'No Zebra connected yet.'}</div>${btOk()?'<button class="btn light" id="zbtGo">Connect Zebra by Bluetooth</button><button class="btn light" id="zbtAll" style="font-size:14px">Zebra not in the list? Show all Bluetooth devices</button>':'<p class="note">This browser has no Bluetooth – use Chrome on Android.</p>'}</div>
+   <div class="grid2"><label id="zIpL"${c.zconn==='ip'?'':' hidden'}>Zebra IP address<input type="text" id="bIP" inputmode="decimal" placeholder="e.g. 192.168.1.50" value="${esc(c.ip)}"></label>
+   <label>Printer resolution<select id="bDpi" style="display:block;width:100%;font-size:17px;padding:8px;border:2px solid #888;border-radius:6px;margin-top:3px"><option value="203"${+c.dpi!==300?' selected':''}>203 dpi</option><option value="300"${+c.dpi===300?' selected':''}>300 dpi</option></select></label></div></div>
   <div id="hoinNote" class="box"${c.printer==='zebra'?' hidden':''}><b>HOIN prints the price and barcode only</b>, on the same sticker size as the price labels. To change that size: Price check → ⚙ next to Print label.</div>
   <div id="szBox"${c.printer==='zebra'?'':' hidden'}><p><b>Print direction</b></p>
   <div class="orient"><button class="orb${c.orient!=='port'?' on':''}" data-or="land"><i class="ol"></i>Landscape<small>wide label</small></button><button class="orb${c.orient==='port'?' on':''}" data-or="port"><i class="op"></i>Portrait<small>tall label</small></button></div>
@@ -863,12 +913,15 @@ function bcSettings(){
   <button class="btn light" id="bTest">Print test label</button>
   <div class="pmsg" id="pm"></div>
   <button class="btn" id="bSave">Save</button><button class="btn light" data-close>Close</button>`);
-  let OR=c.orient==='port'?'port':'land',PR=c.printer==='zebra'?'zebra':'bt';
+  let OR=c.orient==='port'?'port':'land',PR=c.printer==='zebra'?'zebra':'bt',ZC=c.zconn==='ip'?'ip':'bt';
+  $('panel').querySelectorAll('[data-zc]').forEach(b=>b.onclick=()=>{ZC=b.dataset.zc;$('panel').querySelectorAll('[data-zc]').forEach(x=>x.classList.toggle('on',x===b));$('zBt').hidden=ZC==='ip';$('zIpL').hidden=ZC!=='ip';});
+  const zgo=async all=>{try{pm('Choose the Zebra in the Bluetooth list…','');await zbtConnect(true,all);$('zbtStat').innerHTML='Zebra: <b>'+esc(ls('pc.zbtname'))+'</b> – connected';pm('Zebra connected ✓ – tap Print test label.','ok');}catch(e){pm(e&&e.name==='NotFoundError'?'No Zebra chosen. If it is not in the list: on the Zebra, Bluetooth must be on and discoverable.':(e.message||String(e)),'bad');}};
+  if($('zbtGo')){$('zbtGo').onclick=()=>zgo(false);$('zbtAll').onclick=()=>zgo(true);}
   $('panel').querySelectorAll('[data-or]').forEach(b=>b.onclick=()=>{OR=b.dataset.or;$('panel').querySelectorAll('[data-or]').forEach(x=>x.classList.toggle('on',x===b));});
   $('panel').querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>{PR=b.dataset.pr;$('panel').querySelectorAll('[data-pr]').forEach(x=>x.classList.toggle('on',x===b));$('zBox').hidden=PR!=='zebra';$('szBox').hidden=PR!=='zebra';$('ckBox').hidden=PR!=='zebra';$('hoinNote').hidden=PR==='zebra';$('btBox').hidden=PR==='zebra';;const o=bcfg(PR);$('bW').value=cm(o.w);$('bH').value=cm(o.h);$('bG').value=o.gap;$('bX').value=o.dx;$('bY').value=o.dy;$('bD').value=o.density;$('bkF').checked=o.flip;OR=o.orient;$('panel').querySelectorAll('[data-or]').forEach(x=>x.classList.toggle('on',x.dataset.or===OR));});
   $('panel').querySelectorAll('[data-sz]').forEach(b=>b.onclick=()=>{const [w,h]=b.dataset.sz.split('x');$('bW').value=cm(w);$('bH').value=cm(h);$('panel').querySelectorAll('.szb').forEach(x=>x.classList.toggle('on',x===b));});
   const read=()=>{const n=(id,d,lo,hi)=>{const v=Number($(id).value);return isFinite(v)&&$(id).value!==''?Math.min(hi,Math.max(lo,v)):d;};
-    const o={printer:PR,ip:($('bIP').value||'').trim(),dpi:+$('bDpi').value===300?300:203,path:c.path||'/pstprnt',orient:OR,w:Math.round(n('bW',5,2,11)*10),h:Math.round(n('bH',3,1,20)*10),gap:n('bG',2,0,10),density:Math.round(n('bD',10,1,15)),dx:n('bX',0,-20,20),dy:n('bY',0,-20,20),
+    const o={printer:PR,zconn:ZC,ip:($('bIP').value||'').trim(),dpi:+$('bDpi').value===300?300:203,path:c.path||'/pstprnt',orient:OR,w:Math.round(n('bW',5,2,11)*10),h:Math.round(n('bH',3,1,20)*10),gap:n('bG',2,0,10),density:Math.round(n('bD',10,1,15)),dx:n('bX',0,-20,20),dy:n('bY',0,-20,20),
       txt:Math.round(n('bT',100,60,160)),bar:Math.round(n('bB',100,40,100)),cur:($('bC').value||'').slice(0,6),name:$('bkN').checked,code:$('bkC').checked,size:$('bkS').checked,price:$('bkP').checked,flip:$('bkF').checked,auto:$('bkA').checked};
     o.dpmm=o.printer==='zebra'&&o.dpi===300?12:8;return o;};
   const sample=()=>BCUR||{code:'DX5545-400',name:'SUNRAY ADJUST 6 BP',size:'11C',color:'Blue',was:199,now:149,bcs:['0196154662864'],bc:'0196154662864'};
@@ -881,7 +934,7 @@ function bcSettings(){
       await btSend(new TextEncoder().encode(`SIZE ${c2.w} mm,${c2.h} mm\r\nGAP ${c2.gap} mm,0 mm\r\nGAPDETECT\r\nHOME\r\n`));
       pm('Done ✓  Now tap Print test label.','ok');}catch(e){pm(e&&e.name==='NotFoundError'?'No printer chosen.':(e.message||String(e)),'bad');}};
   $('bTest').onclick=async()=>{bsave(read());const c2=bcfg(PR);const cv=drawLabel(sample(),c2,designBarcode);
-    try{if(c2.printer==='zebra'){pm('Sending test label to the Zebra…','');await zebraSend(zplBytes(cv,c2,1),c2);pm('Sent ✓  If nothing printed, check the IP address on the Zebra screen (Settings → Network → IP address).','ok');}
+    try{if(c2.printer==='zebra'){pm('Sending test label to the Zebra…','');if(c2.zconn==='ip'){await zebraSend(zplBytes(cv,c2,1),c2);pm('Sent ✓  If nothing printed, check the IP address on the Zebra screen.','ok');}else{await zbtSend(zplBytes(cv,c2,1));pm('Test label printed ✓','ok');}}
       else{pm('Printing test label…','');await btConnect(false);await btSend(tsplBytes(cv,c2,1));pm('Test label printed ✓','ok');}}
     catch(e){pm(e&&e.name==='NotFoundError'?'No printer chosen.':(e.message||String(e)),'bad');}};
 }
