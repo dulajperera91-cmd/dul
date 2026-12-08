@@ -627,13 +627,13 @@ function bcfg(pr){let c={};try{c=JSON.parse(ls('pc.bclabel')||'{}')||{};}catch(e
   if((c.bver||0)<3){c.w=50;c.h=25;c.orient='port';c.price=true;c.gap=3;c.sz={};c.bver=3;}   // one-time switch to the 2.5 x 5 cm sticker (loaded sideways)
   if((c.bver||0)<4){c.orient='land';if(c.sz&&c.sz.zebra)c.sz.zebra.orient='land';c.bver=4;}   // Zebra sticker: wide style
   const o=Object.assign({},BDEF,c);
-  const s=(o.sz||{})[o.printer==='zebra'?'zebra':'bt'];if(s){o.w=s.w;o.h=s.h;o.orient=s.orient||o.orient;o.gap=s.gap!=null?s.gap:o.gap;o.dx=s.dx||0;o.dy=s.dy||0;o.flip=!!s.flip;o.density=s.density||o.density;}else{o.w=BDEF.w;o.h=BDEF.h;o.orient=BDEF.orient;o.gap=BDEF.gap;o.dx=0;o.dy=0;}if(o.printer!=='zebra'){const l=lcfg();Object.assign(o,{w:l.w,h:l.h,orient:l.orient,gap:l.gap,density:l.density,dx:l.dx,dy:l.dy,flip:l.flip,cur:l.cur||o.cur,price:true,name:false,code:false,size:false});}
+  const s=(o.sz||{})[o.printer==='zebra'?'zebra':'bt'];if(s){o.w=s.w;o.h=s.h;o.orient=s.orient||o.orient;o.gap=s.gap!=null?s.gap:o.gap;o.dx=s.dx||0;o.dy=s.dy||0;o.flip=!!s.flip;o.density=s.density||o.density;}else{o.w=BDEF.w;o.h=BDEF.h;o.orient=BDEF.orient;o.gap=BDEF.gap;o.dx=0;o.dy=0;}if(o.printer!=='zebra'){const l=lcfg();Object.assign(o,{w:l.w,h:l.h,orient:l.orient,gap:l.gap,density:l.density,dx:l.dx,dy:l.dy,flip:l.flip,cur:l.cur||o.cur,price:true,name:true,code:true,size:true});}
   else o.price=false;
   o.dpmm=o.printer==='zebra'&&+o.dpi===300?12:8;return o;}
 function bsave(c){const o=Object.assign({},c,{bver:4});delete o.dpmm;o.sz=Object.assign({},(function(){try{return (JSON.parse(ls('pc.bclabel')||'{}')||{}).sz||{};}catch(e){return {};}})());
   o.sz[o.printer==='zebra'?'zebra':'bt']={w:o.w,h:o.h,orient:o.orient,gap:o.gap,dx:o.dx,dy:o.dy,flip:o.flip,density:o.density};ls('pc.bclabel',JSON.stringify(o));}
 function designBarcode(it,c,W,H){
-  if(c.printer!=='zebra')return designPriceBc(it,c,W,H);
+  if(c.printer!=='zebra')return designTag(it,c,W,H);   // HOIN: same as the shop sticker
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;
   const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);g.fillStyle='#000';g.textBaseline='middle';
   const D=c.dpmm||DPMM,SANS='"Arial Narrow",Arial,Roboto,sans-serif',t=(+c.txt||100)/100,pad=Math.round(1.5*D);
@@ -891,7 +891,7 @@ function bcSettings(){
    <div id="zBt"${c.zconn==='ip'?' hidden':''}><div class="box" id="zbtStat">${ls('pc.zbtname')?'Zebra: <b>'+esc(ls('pc.zbtname'))+'</b>'+(ZB.ch?' – connected':''):'No Zebra connected yet.'}</div>${btOk()?'<button class="btn light" id="zbtGo">Connect Zebra by Bluetooth</button><button class="btn light" id="zbtAll" style="font-size:14px">Zebra not in the list? Show all Bluetooth devices</button>':'<p class="note">This browser has no Bluetooth – use Chrome on Android.</p>'}</div>
    <div class="grid2"><label id="zIpL"${c.zconn==='ip'?'':' hidden'}>Zebra IP address<input type="text" id="bIP" inputmode="decimal" placeholder="e.g. 192.168.1.50" value="${esc(c.ip)}"></label>
    <label>Printer resolution<select id="bDpi" style="display:block;width:100%;font-size:17px;padding:8px;border:2px solid #888;border-radius:6px;margin-top:3px"><option value="203"${+c.dpi!==300?' selected':''}>203 dpi</option><option value="300"${+c.dpi===300?' selected':''}>300 dpi</option></select></label></div></div>
-  <div id="hoinNote" class="box"${c.printer==='zebra'?' hidden':''}><b>HOIN prints the price and barcode only</b>, on the same sticker size as the price labels. To change that size: Price check → ⚙ next to Print label.</div>
+  <div id="hoinNote" class="box"${c.printer==='zebra'?' hidden':''}><b>HOIN prints the shop sticker</b> (art number, description, price, size, barcode), on the same sticker size as the price labels. To change that size: Price check → ⚙ next to Print label.</div>
   <div id="szBox"${c.printer==='zebra'?'':' hidden'}><p><b>Print direction</b></p>
   <div class="orient"><button class="orb${c.orient!=='port'?' on':''}" data-or="land"><i class="ol"></i>Landscape<small>wide label</small></button><button class="orb${c.orient==='port'?' on':''}" data-or="port"><i class="op"></i>Portrait<small>tall label</small></button></div>
   <p><b>Label size in cm</b> – Width = across the printer, Length = the way it comes out. The shop sticker (2.5 × 5 cm) sits sideways in the printer: <b>Width 5, Length 2.5</b>, Portrait. Each printer keeps its own size.</p>
